@@ -108,7 +108,8 @@ char *urldecode(const char *str) {
   char to_escape[3] = {0, 0, 0};
   size_t last_cpy_dst = 0, last_cpy_src = 0;
   for (size_t i = 0; i < len - 2; i++) {
-    if (str[i] == '%') {
+    if (str[i] == '%' && isxdigit((unsigned char)str[i + 1]) &&
+        isxdigit((unsigned char)str[i + 2])) {
       strncpy(to_escape, str + i + 1, 2);
       strncpy(new_str + last_cpy_dst, str + last_cpy_src, i - last_cpy_src);
       last_cpy_dst += i - last_cpy_src + 1;
@@ -116,6 +117,7 @@ char *urldecode(const char *str) {
       unsigned int x;
       sscanf(to_escape, "%x", &x);
       new_str[last_cpy_dst - 1] = (char)x;
+      i += 2;  // skip the two hex digits
     }
   }
   strncpy(new_str + last_cpy_dst, str + last_cpy_src, len - last_cpy_src);
