@@ -678,7 +678,7 @@ int main(int argc, char **argv) {
             if (!strstr(this_conn->buf, "\r\n\r\n")) {
               // end-of-header not met
               this_conn->len += ret;
-              if (this_conn->len >= PIPE_BUF) {
+              if (this_conn->len >= PIPE_BUF - 1) {
                 // 413 Entity Too Large
                 strcpy(this_conn->buf, "HTTP/1.1 413 Entity Too Large\r\n\r\n");
                 L_INFOF("Responded fd=%d 413 Entity Too Large", this_evfd);
