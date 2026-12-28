@@ -827,7 +827,17 @@ int main(int argc, char **argv) {
                   memcpy(thread_args + sizeof(conn_info_t *), &first_sp,
                          sizeof(char *));
                   pthread_t id;
-                  pthread_create(&id, NULL, fetch_b23tv, thread_args);
+                  int rc = pthread_create(&id, NULL, fetch_b23tv, thread_args);
+                  if (rc == 0) {
+                    pthread_detach(id);
+                  } else {
+                    L_ERRF("pthread_create() failed: %s", strerror(rc));
+                    free(thread_args);
+                    strcpy(this_conn->buf,
+                           "HTTP/1.1 503 Service Unavailable\r\n\r\n");
+                    this_conn->len = strlen(this_conn->buf);
+                    this_conn->filefd = -1;
+                  }
                 }
               }
             }
