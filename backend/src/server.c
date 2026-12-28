@@ -302,11 +302,6 @@ void *fetch_b23tv(void *args_) {
   memcpy(&args, args_, sizeof(args));
   free(args_);
 
-  if (pthread_mutex_trylock(&args.info->lock)) {
-    L_ERR("did not acquire lock");
-    return NULL;
-  }
-
   struct addrinfo hints, *servinfo, *p;
   int rv;
   char s[INET6_ADDRSTRLEN];
@@ -317,7 +312,6 @@ void *fetch_b23tv(void *args_) {
 
   if ((rv = getaddrinfo("bili2233.cn", "80", &hints, &servinfo)) != 0) {
     L_ERRF("getaddrinfo: %s", gai_strerror(rv));
-    pthread_mutex_unlock(&args.info->lock);
     return NULL;
   }
   int sockfd;
@@ -339,7 +333,6 @@ void *fetch_b23tv(void *args_) {
   if (p == NULL) {
     L_ERR("failed to connect.\n");
     freeaddrinfo(servinfo);
-    pthread_mutex_unlock(&args.info->lock);
     return NULL;
   }
 
@@ -353,7 +346,6 @@ void *fetch_b23tv(void *args_) {
   if (!buf) {
     L_PERROR();
     close(sockfd);
-    pthread_mutex_unlock(&args.info->lock);
     return NULL;
   }
   int auto_redirect = args.info->is_bot;
@@ -394,7 +386,6 @@ void *fetch_b23tv(void *args_) {
     L_ERR("Error occurred when sending HTTP Request.");
     free(buf);
     close(sockfd);
-    pthread_mutex_unlock(&args.info->lock);
     return NULL;
   }
   free(buf);
@@ -494,9 +485,10 @@ void *fetch_b23tv(void *args_) {
            "HTTP/1.1 400 Bad Request\r\n\r\n400 Bad Request -- b23.wtf\r\n");
     L_INFOF("Responded fd=%d 400 Bad Request", args.info->connfd);
   }
+  free(prepared_response);
+  pthread_mutex_lock(&args.info->lock);
   args.info->len = strlen(args.info->buf);
   args.info->filefd = -1;
-  free(prepared_response);
   pthread_mutex_unlock(&args.info->lock);
   return NULL;
 }
@@ -846,7 +838,10 @@ int main(int argc, char **argv) {
             }
           } else if (events[i].events & EPOLLOUT) {
             // write out file
-            if (this_conn->filefd == -23232323) continue;  // not ready
+            pthread_mutex_lock(&this_conn->lock);
+            bool ready = this_conn->filefd != -23232323;
+            pthread_mutex_unlock(&this_conn->lock);
+            if (!ready) continue;
             if (this_conn->len > 0 && this_evfd > 0) {
               int send_ret =
                   send(this_evfd, this_conn->buf + this_conn->offset,
