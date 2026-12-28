@@ -595,6 +595,7 @@ int main(int argc, char **argv) {
           new_fd = accept(sockfd, (struct sockaddr *)&their_addr, &sin_size);
           if (new_fd == -1) {
             L_PERROR();
+            continue;
           } else {
             inet_ntop(their_addr.ss_family,
                       get_in_addr((struct sockaddr *)&their_addr), s, sizeof s);
@@ -610,6 +611,7 @@ int main(int argc, char **argv) {
                    new_fd);
             close(new_fd);
           } else {
+            pthread_mutex_init(&new_conn->lock, NULL);
             ev.data.ptr = new_conn;
             new_conn->connfd = new_fd;
             ev.events = EPOLLIN | EPOLL_ERRS;
@@ -617,12 +619,12 @@ int main(int argc, char **argv) {
               L_PERROR();
               L_ERRF("failed to add fd=%d into epoll, closing socket...",
                      new_fd);
+              pthread_mutex_destroy(&new_conn->lock);
               free(new_conn);
               close(new_fd);
             } else {
               L_INFOF("fd=%d added %s to epoll successfully.", new_fd, s);
             }
-            pthread_mutex_init(&new_conn->lock, NULL);
           }
         } else {
           // existing connection
