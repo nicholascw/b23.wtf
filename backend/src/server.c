@@ -849,8 +849,8 @@ int main(int argc, char **argv) {
             if (this_conn->filefd == -23232323) continue;  // not ready
             if (this_conn->len > 0 && this_evfd > 0) {
               int send_ret =
-                  send(this_evfd, this_conn->buf,
-                       this_conn->len + this_conn->offset, MSG_DONTWAIT);
+                  send(this_evfd, this_conn->buf + this_conn->offset,
+                       this_conn->len - this_conn->offset, MSG_DONTWAIT);
               if (send_ret > 0) {
                 L_DEBUGF("sent fd=%d %d byte(s)", this_evfd, send_ret);
                 if (send_ret < this_conn->len - this_conn->offset) {
