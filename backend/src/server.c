@@ -240,12 +240,14 @@ char *recv_url(int sockfd, int *redir_flag) {
     char *hostname = NULL, *hostname_end = NULL;
     if (!(hostname = strstr(url_found, "://"))) {
       L_ERR("Invalid HTTP Response.\n");
+      free(url_found);
       free(buf);
       return NULL;
     }
     hostname += 3;
     if (!(hostname_end = strchr(hostname, '/'))) {
       L_ERR("Invalid HTTP Response.\n");
+      free(url_found);
       free(buf);
       return NULL;
     }
@@ -336,6 +338,7 @@ void *fetch_b23tv(void *args_) {
   }
   if (p == NULL) {
     L_ERR("failed to connect.\n");
+    freeaddrinfo(servinfo);
     pthread_mutex_unlock(&args.info->lock);
     return NULL;
   }
@@ -349,6 +352,7 @@ void *fetch_b23tv(void *args_) {
   char *buf = calloc(MAXDATASIZE, 1);
   if (!buf) {
     L_PERROR();
+    close(sockfd);
     pthread_mutex_unlock(&args.info->lock);
     return NULL;
   }
@@ -388,6 +392,8 @@ void *fetch_b23tv(void *args_) {
            args.url);
   if (sendall(sockfd, buf, strlen(buf)) < 0) {
     L_ERR("Error occurred when sending HTTP Request.");
+    free(buf);
+    close(sockfd);
     pthread_mutex_unlock(&args.info->lock);
     return NULL;
   }
