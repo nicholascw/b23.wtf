@@ -49,6 +49,8 @@ typedef struct conn_info {
   char buf[PIPE_BUF];
 } conn_info_t;
 
+static int g_epollfd = -1;
+
 // Drop one reference; the last owner closes the fds and frees.
 static void conn_unref(conn_info_t *conn) {
   pthread_mutex_lock(&conn->lock);
@@ -511,6 +513,21 @@ void *fetch_b23tv(void *args_) {
   pthread_mutex_unlock(&args.info->lock);
 
 out:
+  if (args.info->filefd == -23232323) {  // failed without a response
+    strcpy(args.info->buf,
+           "HTTP/1.1 502 Bad Gateway\r\n\r\n502 Bad Gateway -- b23.wtf\r\n");
+    pthread_mutex_lock(&args.info->lock);
+    args.info->len = strlen(args.info->buf);
+    args.info->filefd = -1;
+    pthread_mutex_unlock(&args.info->lock);
+  }
+  struct epoll_event ev = {.events = EPOLLOUT | EPOLL_ERRS,
+                           .data.ptr = args.info};
+  // ENOENT: the client left and main already removed the fd
+  if (epoll_ctl(g_epollfd, EPOLL_CTL_MOD, args.info->connfd, &ev) == -1 &&
+      errno != ENOENT) {
+    L_PERROR();
+  }
   conn_unref(args.info);
   return NULL;
 }
@@ -574,6 +591,7 @@ int main(int argc, char **argv) {
     L_PERROR();
     return 1;
   }
+  g_epollfd = epollfd;
   struct epoll_event ev;
   ev.data.fd = sockfd;
   ev.events = EPOLLIN;
@@ -840,10 +858,17 @@ int main(int argc, char **argv) {
                   memcpy(thread_args + sizeof(conn_info_t *), &first_sp,
                          sizeof(char *));
                   pthread_t id;
+                  // must happen before the worker can re-arm EPOLLOUT
+                  ev.data.ptr = this_conn;
+                  ev.events = EPOLL_ERRS;
+                  if (epoll_ctl(epollfd, EPOLL_CTL_MOD, this_evfd, &ev) == -1) {
+                    L_PERROR();
+                  }
                   this_conn->refs = 2;
                   int rc = pthread_create(&id, NULL, fetch_b23tv, thread_args);
                   if (rc == 0) {
                     pthread_detach(id);
+                    continue;
                   } else {
                     L_ERRF("pthread_create() failed: %s", strerror(rc));
                     this_conn->refs = 1;
