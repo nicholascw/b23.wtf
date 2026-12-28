@@ -129,7 +129,7 @@ ssize_t recv_line(int sockfd, char *buf, size_t bufsize) {
   ssize_t ret = 0;
   do {
     ptr += ret;
-    if (ptr - buf > (ssize_t)bufsize) return -1;
+    if (ptr - buf >= (ssize_t)bufsize - 1) return -1;
     ret = recv(sockfd, ptr, 1, 0);
     if (ret < 0) {
       if (errno == EINTR) {
@@ -210,7 +210,7 @@ char *recv_url(int sockfd, int *redir_flag) {
   ret = 0;
   while (!strstr(ptr - 2, "\r\n\r\n")) {
     ptr += ret;
-    ret = recv_line(sockfd, ptr, MAXDATASIZE - (buf - ptr));
+    ret = recv_line(sockfd, ptr, MAXDATASIZE - (ptr - buf));
     if (ret < 0) {
       free(buf);
       return NULL;
