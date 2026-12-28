@@ -140,6 +140,7 @@ ssize_t recv_line(int sockfd, char *buf, size_t bufsize) {
         return -1;
       }
     }
+    if (ret == 0) return -1;  // EOF before end of line
   } while (!strstr(buf, "\r\n"));
   return (ptr - buf) + ret;
 }
@@ -175,6 +176,7 @@ int generic_params_filter(char *str_params) {
   }
   *writeptr = '\0';
   memcpy(str_params + 1, new_param_list, writeptr - new_param_list + 1);
+  free(new_param_list);
   return 0;
 err:
   return 1;
@@ -207,6 +209,7 @@ char *recv_url(int sockfd, int *redir_flag) {
     free(buf);
     return NULL;
   }
+  ptr += ret;
   ret = 0;
   while (!strstr(ptr - 2, "\r\n\r\n")) {
     ptr += ret;
