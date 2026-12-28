@@ -42,11 +42,30 @@ typedef struct conn_info {
   int connfd;
   int filefd;
   int is_bot;
+  int refs;  // one for main, one for a running worker
   unsigned short len;
   unsigned short offset;
   pthread_mutex_t lock;
   char buf[PIPE_BUF];
 } conn_info_t;
+
+// Drop one reference; the last owner closes the fds and frees.
+static void conn_unref(conn_info_t *conn) {
+  pthread_mutex_lock(&conn->lock);
+  int refs = --conn->refs;
+  pthread_mutex_unlock(&conn->lock);
+  if (refs > 0) return;
+  close(conn->connfd);
+  if (conn->filefd > 0) close(conn->filefd);
+  pthread_mutex_destroy(&conn->lock);
+  free(conn);
+}
+
+// Main thread only: stop watching the connection and drop main's reference.
+static void close_conn(int epollfd, conn_info_t *conn) {
+  epoll_ctl(epollfd, EPOLL_CTL_DEL, conn->connfd, NULL);
+  conn_unref(conn);
+}
 
 ssize_t sendall(int sockfd, void *buffer, size_t length) {
   size_t sent = 0;
@@ -312,7 +331,7 @@ void *fetch_b23tv(void *args_) {
 
   if ((rv = getaddrinfo("bili2233.cn", "80", &hints, &servinfo)) != 0) {
     L_ERRF("getaddrinfo: %s", gai_strerror(rv));
-    return NULL;
+    goto out;
   }
   int sockfd;
   // loop through all the results and connect to the first we can
@@ -333,7 +352,7 @@ void *fetch_b23tv(void *args_) {
   if (p == NULL) {
     L_ERR("failed to connect.\n");
     freeaddrinfo(servinfo);
-    return NULL;
+    goto out;
   }
 
   inet_ntop(p->ai_family, get_in_addr((struct sockaddr *)p->ai_addr), s,
@@ -346,7 +365,7 @@ void *fetch_b23tv(void *args_) {
   if (!buf) {
     L_PERROR();
     close(sockfd);
-    return NULL;
+    goto out;
   }
   int auto_redirect = args.info->is_bot;
   if (strstr(args.url, "/api?") == args.url) {
@@ -386,7 +405,7 @@ void *fetch_b23tv(void *args_) {
     L_ERR("Error occurred when sending HTTP Request.");
     free(buf);
     close(sockfd);
-    return NULL;
+    goto out;
   }
   free(buf);
   buf = NULL;
@@ -490,6 +509,9 @@ void *fetch_b23tv(void *args_) {
   args.info->len = strlen(args.info->buf);
   args.info->filefd = -1;
   pthread_mutex_unlock(&args.info->lock);
+
+out:
+  conn_unref(args.info);
   return NULL;
 }
 
@@ -573,12 +595,7 @@ int main(int argc, char **argv) {
                             : ((conn_info_t *)events[i].data.ptr)->connfd;
         if (events[i].events & EPOLL_ERRS) {
           L_ERRF("Error occurred on fd=%d, closing...", this_evfd);
-          conn_info_t *this_conn = events[i].data.ptr;
-          if (this_conn->filefd > 0) close(this_conn->filefd);
-          pthread_mutex_destroy(&this_conn->lock);
-          free(events[i].data.ptr);
-          close(this_evfd);
-          epoll_ctl(epollfd, EPOLL_CTL_DEL, this_evfd, NULL);
+          close_conn(epollfd, events[i].data.ptr);
           continue;
         }
         if (this_evfd == sockfd) {
@@ -606,6 +623,7 @@ int main(int argc, char **argv) {
             pthread_mutex_init(&new_conn->lock, NULL);
             ev.data.ptr = new_conn;
             new_conn->connfd = new_fd;
+            new_conn->refs = 1;
             ev.events = EPOLLIN | EPOLL_ERRS;
             if (epoll_ctl(epollfd, EPOLL_CTL_ADD, new_fd, &ev) == -1) {
               L_PERROR();
@@ -634,12 +652,7 @@ int main(int argc, char **argv) {
                 L_ERRF(
                     "Error when receiving HTTP header from fd=%d, closing...",
                     this_evfd);
-                pthread_mutex_lock(&this_conn->lock);
-                pthread_mutex_unlock(&this_conn->lock);
-                pthread_mutex_destroy(&this_conn->lock);
-                free(this_conn);
-                epoll_ctl(epollfd, EPOLL_CTL_DEL, this_evfd, NULL);
-                close(this_evfd);
+                close_conn(epollfd, this_conn);
                 continue;
               }
             }
@@ -827,11 +840,13 @@ int main(int argc, char **argv) {
                   memcpy(thread_args + sizeof(conn_info_t *), &first_sp,
                          sizeof(char *));
                   pthread_t id;
+                  this_conn->refs = 2;
                   int rc = pthread_create(&id, NULL, fetch_b23tv, thread_args);
                   if (rc == 0) {
                     pthread_detach(id);
                   } else {
                     L_ERRF("pthread_create() failed: %s", strerror(rc));
+                    this_conn->refs = 1;
                     free(thread_args);
                     strcpy(this_conn->buf,
                            "HTTP/1.1 503 Service Unavailable\r\n\r\n");
@@ -872,13 +887,7 @@ int main(int argc, char **argv) {
                       this_conn->offset = 0;
                     } else if (read_ret == 0) {
                       // close connection
-                      pthread_mutex_lock(&this_conn->lock);
-                      pthread_mutex_unlock(&this_conn->lock);
-                      pthread_mutex_destroy(&this_conn->lock);
-                      epoll_ctl(epollfd, EPOLL_CTL_DEL, this_evfd, NULL);
-                      close(this_evfd);
-                      close(this_conn->filefd);
-                      free(this_conn);
+                      close_conn(epollfd, this_conn);
                     } else {
                       if (errno == EAGAIN || errno == EINTR ||
                           errno == EWOULDBLOCK)
@@ -890,13 +899,7 @@ int main(int argc, char **argv) {
                     // close connection
                     L_INFOF("close fd=%d due to eof@fd=%d.", this_evfd,
                             this_conn->filefd);
-                    pthread_mutex_lock(&this_conn->lock);
-                    pthread_mutex_unlock(&this_conn->lock);
-                    pthread_mutex_destroy(&this_conn->lock);
-                    epoll_ctl(epollfd, EPOLL_CTL_DEL, this_evfd, NULL);
-                    close(this_evfd);
-                    close(this_conn->filefd);
-                    free(this_conn);
+                    close_conn(epollfd, this_conn);
                   }
                 }
               } else {
@@ -908,13 +911,7 @@ int main(int argc, char **argv) {
             } else {
               // close connection
               L_INFOF("close fd=%d due to buffer len=0.", this_evfd);
-              pthread_mutex_lock(&this_conn->lock);
-              pthread_mutex_unlock(&this_conn->lock);
-              pthread_mutex_destroy(&this_conn->lock);
-              epoll_ctl(epollfd, EPOLL_CTL_DEL, this_evfd, NULL);
-              close(this_evfd);
-              close(this_conn->filefd);
-              free(this_conn);
+              close_conn(epollfd, this_conn);
             }
           } else {
             L_DEBUG("Unknown epoll events returned.");
