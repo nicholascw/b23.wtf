@@ -200,10 +200,8 @@ char *recv_url(int sockfd, int *redir_flag) {
     free(buf);
     return NULL;
   }
-  char tmp[20];
-  memset(tmp, 0, 20);
-  strncpy(tmp, spliter + 1, strchr(spliter, '\r') - spliter - 1);
-  L_INFOF("Server responded: %s", tmp);
+  L_INFOF("Server responded: %.*s",
+          (int)(strchr(spliter, '\r') - spliter - 1), spliter + 1);
   if (!(strcasestr(spliter, "302 Found") ||
         strcasestr(spliter, "301 Moved Permanently"))) {
     free(buf);
